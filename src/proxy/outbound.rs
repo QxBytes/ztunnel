@@ -696,10 +696,12 @@ impl OutboundConnection {
             .selected_workload_ip
             .ok_or(Error::NoValidDestination(Box::new((*us.workload).clone())))?;
 
-        // only change the port if we're sending HBONE
+        // only change the port if we're sending HBONE and not preserving the destination port
         let actual_destination = match us.workload.protocol {
-            InboundProtocol::HBONE => SocketAddr::from((selected_workload_ip, self.hbone_port)),
-            InboundProtocol::TCP => us
+            InboundProtocol::HBONE if !self.pi.cfg.preserve_hbone_dest_port => {
+                SocketAddr::from((selected_workload_ip, self.hbone_port))
+            }
+            InboundProtocol::HBONE | InboundProtocol::TCP => us
                 .workload_socket_addr()
                 .ok_or(Error::NoValidDestination(Box::new((*us.workload).clone())))?,
         };
@@ -811,8 +813,19 @@ mod tests {
         xds: Vec<XdsAddressType>,
         expect: Option<ExpectedRequest<'_>>,
     ) -> Option<Request> {
+        run_build_request_with_cfg(from, to, xds, expect, false).await
+    }
+
+    async fn run_build_request_with_cfg(
+        from: &str,
+        to: &str,
+        xds: Vec<XdsAddressType>,
+        expect: Option<ExpectedRequest<'_>>,
+        preserve_hbone_dest_port: bool,
+    ) -> Option<Request> {
         let cfg = Arc::new(Config {
             local_node: Some("local-node".to_string()),
+            preserve_hbone_dest_port,
             ..crate::config::parse_config().unwrap()
         });
         let source = XdsWorkload {
@@ -1368,6 +1381,74 @@ mod tests {
                 hbone_destination: "127.0.0.2:80",
                 destination: "127.0.0.2:15008",
             }),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn build_request_known_dest_hbone_preserve_dest_port() {
+        run_build_request_with_cfg(
+            "127.0.0.1",
+            "127.0.0.2:80",
+            vec![XdsAddressType::Workload(XdsWorkload {
+                uid: "cluster1//v1/Pod/ns/test-hbone".to_string(),
+                name: "test-hbone".to_string(),
+                namespace: "ns".to_string(),
+                addresses: vec![Bytes::copy_from_slice(&[127, 0, 0, 2])],
+                tunnel_protocol: XdsProtocol::Hbone as i32,
+                node: "remote-node".to_string(),
+                ..Default::default()
+            })],
+            Some(ExpectedRequest {
+                protocol: OutboundProtocol::HBONE,
+                hbone_destination: "127.0.0.2:80",
+                destination: "127.0.0.2:80",
+            }),
+            true,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn build_request_svc_hbone_preserve_dest_port_uses_target_port() {
+        run_build_request_with_cfg(
+            "127.0.0.1",
+            "127.0.0.3:80",
+            vec![
+                XdsAddressType::Service(XdsService {
+                    hostname: "example.com".to_string(),
+                    addresses: vec![XdsNetworkAddress {
+                        network: "".to_string(),
+                        address: vec![127, 0, 0, 3],
+                    }],
+                    ports: vec![Port {
+                        service_port: 80,
+                        target_port: 8080,
+                    }],
+                    ..Default::default()
+                }),
+                XdsAddressType::Workload(XdsWorkload {
+                    uid: "cluster1//v1/Pod/ns/test-hbone".to_string(),
+                    addresses: vec![Bytes::copy_from_slice(&[127, 0, 0, 2])],
+                    tunnel_protocol: XdsProtocol::Hbone as i32,
+                    services: std::collections::HashMap::from([(
+                        "/example.com".to_string(),
+                        PortList {
+                            ports: vec![Port {
+                                service_port: 80,
+                                target_port: 8080,
+                            }],
+                        },
+                    )]),
+                    ..Default::default()
+                }),
+            ],
+            Some(ExpectedRequest {
+                protocol: OutboundProtocol::HBONE,
+                hbone_destination: "127.0.0.2:8080",
+                destination: "127.0.0.2:8080",
+            }),
+            true,
         )
         .await;
     }
