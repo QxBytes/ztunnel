@@ -118,6 +118,7 @@ const PROXY_MODE_SHARED: &str = "shared";
 const LOCALHOST_APP_TUNNEL: &str = "LOCALHOST_APP_TUNNEL";
 const ENABLE_ENHANCED_BAGGAGE: &str = "ENABLE_RESPONSE_BAGGAGE";
 const PRESERVE_HBONE_DEST_PORT: &str = "PRESERVE_HBONE_DEST_PORT";
+const ACCEPT_HBONE_ON_DEST_PORT: &str = "ACCEPT_HBONE_ON_DEST_PORT";
 
 /// When true, authorization policy logs are emitted at INFO level instead of DEBUG.
 pub static AUTHZ_POLICY_INFO_LOGGING: once_cell::sync::Lazy<bool> =
@@ -337,6 +338,9 @@ pub struct Config {
     // the HBONE inbound port (15008), so L4 network policy on the node sees the real port.
     // The destination must steer these connections to its HBONE listener.
     pub preserve_hbone_dest_port: bool,
+    // If true, the plaintext inbound listener serves HBONE for connections from known HBONE
+    // workloads, accepting peers that set preserve_hbone_dest_port.
+    pub accept_hbone_on_dest_port: bool,
     pub spire_enabled: bool,
     pub spire_timeout: Duration,
     pub spire_admin_socket: String,
@@ -902,6 +906,7 @@ pub fn construct_config(pc: ProxyConfig) -> Result<Config, Error> {
             .map(PathBuf::from),
         enable_enhanced_baggage: parse_default(ENABLE_ENHANCED_BAGGAGE, true)?,
         preserve_hbone_dest_port: parse_default(PRESERVE_HBONE_DEST_PORT, false)?,
+        accept_hbone_on_dest_port: parse_default(ACCEPT_HBONE_ON_DEST_PORT, false)?,
         spire_enabled: parse_default(SPIRE_ENABLED, false)?,
         container_runtime_sock_path: parse_default(
             CONTAINER_RUNTIME_SOCK_PATH,
